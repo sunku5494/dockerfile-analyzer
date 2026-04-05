@@ -1,0 +1,12 @@
+# Compiled binary
+dockerfile-analyzer
+
+# Analysis data directory (cloned repos, cache)
+.analysis-data/
+
+# Output reports
+*.json
+
+# IDE
+.idea/
+.vscode/

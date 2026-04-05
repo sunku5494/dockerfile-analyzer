@@ -1,0 +1,161 @@
+package main
+
+// ImageConfig represents an image definition from ocp-build-data
+type ImageConfig struct {
+	Name           string `yaml:"name" json:"name"`
+	Dockerfile     string `json:"dockerfile"`
+	SourceRepo     string `json:"source_repo"`
+	SourceRepoWeb  string `json:"source_repo_web"`
+	BranchPattern  string `json:"branch_pattern"`
+	ForPayload     bool   `yaml:"for_payload" json:"for_payload"`
+	ForRelease     bool   `yaml:"for_release" json:"for_release"`
+	ConfigFile     string `json:"config_file"`
+}
+
+// OCPBuildDataContent is the structure of images/*.yml files
+type OCPBuildDataContent struct {
+	Name       string `yaml:"name"`
+	ForPayload bool   `yaml:"for_payload"`
+	ForRelease bool   `yaml:"for_release"`
+	Content    struct {
+		Source struct {
+			Dockerfile string `yaml:"dockerfile"`
+			Git        struct {
+				URL    string `yaml:"url"`
+				Web    string `yaml:"web"`
+				Branch struct {
+					Target string `yaml:"target"`
+				} `yaml:"branch"`
+			} `yaml:"git"`
+		} `yaml:"source"`
+	} `yaml:"content"`
+}
+
+// RepoImages groups images by source repository
+type RepoImages struct {
+	Repo     string        `json:"repo"`
+	RepoWeb  string        `json:"repo_web"`
+	Images   []ImageConfig `json:"images"`
+	Branches []string      `json:"branches"`
+}
+
+// DockerfileAnalysis contains parsed Dockerfile information
+type DockerfileAnalysis struct {
+	Path             string   `json:"path"`
+	BuildCommands    []string `json:"build_commands"`
+	BuildScope       []string `json:"build_scope"`
+	MakeTargets      []string `json:"make_targets"`
+	CopyPaths        []string `json:"copy_paths"`
+	FromStages       []string `json:"from_stages"`
+	IsMultiStage     bool     `json:"is_multi_stage"`
+	VendorBuilt      bool     `json:"vendor_built"`
+	VendorOnly       bool     `json:"vendor_only"`
+	VendorPaths      []string `json:"vendor_paths"`
+	VendorPackages   []string `json:"vendor_packages"`
+	AllPackages      []string `json:"all_packages"`
+	LocalPackages    []string `json:"local_packages"`
+	ExternalPackages []string `json:"external_packages"`
+	ScriptsAnalyzed  []string `json:"scripts_analyzed"`
+	BuildMethod      string   `json:"build_method"`
+}
+
+// RepoAnalysis contains analysis of a source repository
+type RepoAnalysis struct {
+	Repo         string   `json:"repo"`
+	Branch       string   `json:"branch"`
+	GoModules    []string `json:"go_modules"`
+	MainPackages []string `json:"main_packages"`
+	ClonePath    string   `json:"-"`
+}
+
+// ImageMismatch represents a detected mismatch between Dockerfile and GVS scope
+type ImageMismatch struct {
+	ImageName      string   `json:"image_name"`
+	Dockerfile     string   `json:"dockerfile"`
+	BuildScope     []string `json:"build_scope"`
+	GVSWouldScan   []string `json:"gvs_would_scan"`
+	ExtraScan      []string `json:"extra_scan"`
+	MismatchReason string   `json:"mismatch_reason"`
+	VendorBuilt    bool     `json:"vendor_built"`
+	VendorOnly     bool     `json:"vendor_only"`
+	VendorPaths    []string `json:"vendor_paths,omitempty"`
+	VendorPackages []string `json:"vendor_packages,omitempty"`
+}
+
+// VendorBuildInfo represents an image built from vendor dependencies
+type VendorBuildInfo struct {
+	ImageName       string   `json:"image_name"`
+	Repo            string   `json:"repo"`
+	Branch          string   `json:"branch"`
+	Dockerfile      string   `json:"dockerfile"`
+	MakeTarget      string   `json:"make_target"`
+	VendorPaths     []string `json:"vendor_paths"`
+	UpstreamPackage string   `json:"upstream_package"`
+	ForPayload      bool     `json:"for_payload"`
+	VendorOnly      bool     `json:"vendor_only"`
+}
+
+// AnalysisResult is the final output for a repository
+type AnalysisResult struct {
+	Repo             string               `json:"repo"`
+	Branch           string               `json:"branch"`
+	Images           []DockerfileAnalysis `json:"images"`
+	GVSScope         RepoAnalysis         `json:"gvs_scope"`
+	MismatchDetected bool                 `json:"mismatch_detected"`
+	Mismatches       []ImageMismatch      `json:"mismatches"`
+}
+
+// FullReport contains all analysis results
+type FullReport struct {
+	OCPBuildDataBranch string            `json:"ocp_build_data_branch"`
+	TotalImages        int               `json:"total_images"`
+	CandidateRepos     int               `json:"candidate_repos"`
+	AnalyzedRepos      int               `json:"analyzed_repos"`
+	MismatchCount      int               `json:"mismatch_count"`
+	VendorBuiltCount   int               `json:"vendor_built_count"`
+	Results            []AnalysisResult  `json:"results"`
+	VendorBuilds       []VendorBuildInfo `json:"vendor_builds,omitempty"`
+}
+
+// GoVersionResult holds the Go version check outcome for a single repo+branch
+type GoVersionResult struct {
+	Repo                  string `json:"repo"`
+	// Branch is the actual source repo branch cloned and checked (e.g. "release-4.14")
+	Branch                string `json:"branch"`
+	// OCPVersion is the ocp-build-data context this repo was found in (e.g. "4.12")
+	OCPVersion            string `json:"ocp_version"`
+	// SourceBranchOCPVersion is the OCP version derived from the source branch name
+	// (e.g. "4.14" when Branch is "release-4.14"). May differ from OCPVersion when
+	// ocp-build-data pins a component to a newer release branch.
+	SourceBranchOCPVersion string `json:"source_branch_ocp_version,omitempty"`
+	// BranchPinned is true when the source branch version differs from the ocp-build-data
+	// context version, i.e. the component is intentionally pinned to a newer branch.
+	BranchPinned          bool     `json:"branch_pinned,omitempty"`
+	// IsPayloadRepo is true when at least one image from this repo has for_payload: true
+	// in ocp-build-data for the given OCP version.
+	IsPayloadRepo         bool     `json:"is_payload_repo"`
+	// PayloadImages lists the ocp-build-data image names from this repo that are
+	// flagged for_payload: true (e.g. ["ose-cluster-network-operator"]).
+	PayloadImages         []string `json:"payload_images,omitempty"`
+	ExpectedGoVersion     string   `json:"expected_go_version"`
+	CIGoVersion           string `json:"ci_go_version,omitempty"`
+	GoModVersion          string `json:"go_mod_version,omitempty"`
+	GoModToolchain        string `json:"go_mod_toolchain,omitempty"`
+	CIConfigMissing       bool   `json:"ci_config_missing,omitempty"`
+	GoModMissing          bool   `json:"go_mod_missing,omitempty"`
+	CIVersionMatch        bool   `json:"ci_version_match"`
+	GoModVersionMatch     bool   `json:"go_mod_version_match"`
+	Error                 string `json:"error,omitempty"`
+}
+
+// GoVersionReport is the top-level output for the go-version-check mode
+type GoVersionReport struct {
+	TotalRepos          int               `json:"total_repos"`
+	CIMatchCount        int               `json:"ci_match_count"`
+	CIMismatchCount     int               `json:"ci_mismatch_count"`
+	GoModMatchCount     int               `json:"go_mod_match_count"`
+	GoModMismatchCount  int               `json:"go_mod_mismatch_count"`
+	MissingCICount      int               `json:"missing_ci_count"`
+	MissingGoModCount   int               `json:"missing_go_mod_count"`
+	Results             []GoVersionResult `json:"results"`
+}
