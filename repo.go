@@ -55,9 +55,25 @@ func CloneSourceRepo(workDir, repo, branch string) (string, error) {
 	safeName := strings.ReplaceAll(repo, "/", "_")
 	repoPath := filepath.Join(workDir, "repos", safeName, branch)
 
-	// Check if already cloned
+	// If already cloned, fetch latest commits for the branch
 	if _, err := os.Stat(filepath.Join(repoPath, ".git")); err == nil {
-		fmt.Fprintf(os.Stderr, "  Repo already cloned at %s\n", repoPath)
+		fmt.Fprintf(os.Stderr, "  Repo already cloned at %s, fetching latest...\n", repoPath)
+
+		fetchCmd := exec.Command("git", "fetch", "origin", branch, "--depth", "1")
+		fetchCmd.Dir = repoPath
+		fetchCmd.Stderr = os.Stderr
+		if err := fetchCmd.Run(); err != nil {
+			fmt.Fprintf(os.Stderr, "  Warning: fetch failed for %s: %v\n", repo, err)
+			return repoPath, nil
+		}
+
+		resetCmd := exec.Command("git", "reset", "--hard", "origin/"+branch)
+		resetCmd.Dir = repoPath
+		resetCmd.Stderr = os.Stderr
+		if err := resetCmd.Run(); err != nil {
+			fmt.Fprintf(os.Stderr, "  Warning: reset failed for %s: %v\n", repo, err)
+		}
+
 		return repoPath, nil
 	}
 

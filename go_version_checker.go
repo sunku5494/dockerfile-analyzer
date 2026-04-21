@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -174,18 +173,6 @@ func ocpVersionFromBranch(branch string) string {
 	return strings.TrimPrefix(branch, "openshift-")
 }
 
-var sourceBranchVersionRe = regexp.MustCompile(`release-(\d+\.\d+)`)
-
-// ocpVersionFromSourceBranch extracts the OCP version from a source repo branch
-// name like "release-4.14" → "4.14". Returns "" if the pattern doesn't match.
-func ocpVersionFromSourceBranch(sourceBranch string) string {
-	m := sourceBranchVersionRe.FindStringSubmatch(sourceBranch)
-	if len(m) < 2 {
-		return ""
-	}
-	return m[1]
-}
-
 // CheckRepoGoVersion inspects a cloned repo's .ci-operator.yaml and go.mod
 // and compares the discovered Go versions against the expected maximum for the
 // given OCP version.
@@ -285,7 +272,7 @@ func RunGoVersionCheck(workDir string, branches []string, skipClone bool, output
 			continue
 		}
 
-		configs, err := ParseOCPBuildData(ocpBuildDataPath, branch)
+		configs, err := ParseOCPBuildDataNoBranch(ocpBuildDataPath)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "  Warning: failed to parse ocp-build-data: %v\n", err)
 			continue
@@ -297,17 +284,16 @@ func RunGoVersionCheck(workDir string, branches []string, skipClone bool, output
 		grouped := GroupByRepo(payloadConfigs)
 		fmt.Fprintf(os.Stderr, "  Unique payload repos: %d\n", len(grouped))
 
+		// Source branch is always derived from the ocp-build-data branch name;
+		// the branch.target field in images/*.yaml is intentionally ignored here.
+		sourceBranch := strings.Replace(branch, "openshift-", "release-", 1)
+
 		for repo, repoImages := range grouped {
 			key := seenKey{repo: repo, ocpVersion: ocpVersion}
 			if seen[key] {
 				continue
 			}
 			seen[key] = true
-
-			sourceBranch := strings.Replace(branch, "openshift-", "release-", 1)
-			if len(repoImages.Branches) > 0 {
-				sourceBranch = repoImages.Branches[0]
-			}
 
 			// Collect the names of images from this repo that are in the payload.
 			var payloadImageNames []string
@@ -316,17 +302,6 @@ func RunGoVersionCheck(workDir string, branches []string, skipClone bool, output
 					payloadImageNames = append(payloadImageNames, img.Name)
 				}
 			}
-
-			// #region agent log
-			if f, err := os.OpenFile("/tmp/debug-626b36.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644); err == nil {
-				branchesJSON, _ := json.Marshal(repoImages.Branches)
-				expectedSrc := strings.Replace(branch, "openshift-", "release-", 1)
-				mismatch := sourceBranch != expectedSrc
-				fmt.Fprintf(f, "{\"sessionId\":\"626b36\",\"runId\":\"run1\",\"hypothesisId\":\"A-B-C\",\"location\":\"go_version_checker.go:preparse\",\"message\":\"work item built\",\"data\":{\"repo\":%q,\"ocpBranch\":%q,\"ocpVersion\":%q,\"resolvedBranches\":%s,\"sourceBranchChosen\":%q,\"expectedSrcBranch\":%q,\"mismatch\":%t},\"timestamp\":%d}\n",
-					repo, branch, ocpVersion, branchesJSON, sourceBranch, expectedSrc, mismatch, time.Now().UnixMilli())
-				f.Close()
-			}
-			// #endregion
 
 			workItems = append(workItems, workItem{
 				repo:          repo,
@@ -456,26 +431,7 @@ func RunGoVersionCheck(workDir string, branches []string, skipClone bool, output
 func processWorkItem(item workItem, workDir string, skipClone bool, mu *sync.Mutex) GoVersionResult {
 	logf(mu, "  [worker] Checking %s @ %s...\n", item.repo, item.sourceBranch)
 
-	// #region agent log
-	if f, err := os.OpenFile("/tmp/debug-626b36.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644); err == nil {
-		fmt.Fprintf(f, "{\"sessionId\":\"626b36\",\"runId\":\"run1\",\"hypothesisId\":\"C-D\",\"location\":\"go_version_checker.go:processWorkItem\",\"message\":\"worker received item\",\"data\":{\"repo\":%q,\"ocpBranch\":%q,\"ocpVersion\":%q,\"sourceBranch\":%q},\"timestamp\":%d}\n",
-			item.repo, item.ocpBranch, item.ocpVersion, item.sourceBranch, time.Now().UnixMilli())
-		f.Close()
-	}
-	// #endregion
-
-	// Determine which OCP version to use for the expected Go version comparison.
-	// When ocp-build-data pins a component to a newer source branch (e.g. OCP 4.12
-	// points to release-4.14), we compare against the source branch's OCP version
-	// so the check is meaningful. The original ocp-build-data context is preserved
-	// in OCPVersion; SourceBranchOCPVersion records the pinned version.
-	srcBranchOCPVersion := ocpVersionFromSourceBranch(item.sourceBranch)
-	effectiveOCPVersion := item.ocpVersion
-	pinned := false
-	if srcBranchOCPVersion != "" && srcBranchOCPVersion != item.ocpVersion {
-		effectiveOCPVersion = srcBranchOCPVersion
-		pinned = true
-	}
+	expectedGoVersion := MaxGoVersions[item.ocpVersion]
 
 	var repoPath string
 	if !skipClone {
@@ -484,15 +440,13 @@ func processWorkItem(item workItem, workDir string, skipClone bool, mu *sync.Mut
 		if err != nil {
 			logf(mu, "  [worker] Clone failed: %s: %v\n", item.repo, err)
 			return GoVersionResult{
-				Repo:                   item.repo,
-				Branch:                 item.sourceBranch,
-				OCPVersion:             item.ocpVersion,
-				SourceBranchOCPVersion: srcBranchOCPVersion,
-				BranchPinned:           pinned,
-				IsPayloadRepo:          item.isPayloadRepo,
-				PayloadImages:          item.payloadImages,
-				ExpectedGoVersion:      MaxGoVersions[effectiveOCPVersion],
-				Error:                  fmt.Sprintf("clone failed: %v", err),
+				Repo:              item.repo,
+				Branch:            item.sourceBranch,
+				OCPVersion:        item.ocpVersion,
+				IsPayloadRepo:     item.isPayloadRepo,
+				PayloadImages:     item.payloadImages,
+				ExpectedGoVersion: expectedGoVersion,
+				Error:             fmt.Sprintf("clone failed: %v", err),
 			}
 		}
 	} else {
@@ -501,29 +455,21 @@ func processWorkItem(item workItem, workDir string, skipClone bool, mu *sync.Mut
 		if _, err := os.Stat(repoPath); os.IsNotExist(err) {
 			logf(mu, "  [worker] Repo not found at %s, skipping\n", repoPath)
 			return GoVersionResult{
-				Repo:                   item.repo,
-				Branch:                 item.sourceBranch,
-				OCPVersion:             item.ocpVersion,
-				SourceBranchOCPVersion: srcBranchOCPVersion,
-				BranchPinned:           pinned,
-				IsPayloadRepo:          item.isPayloadRepo,
-				PayloadImages:          item.payloadImages,
-				ExpectedGoVersion:      MaxGoVersions[effectiveOCPVersion],
-				Error:                  fmt.Sprintf("repo not found at %s", repoPath),
+				Repo:              item.repo,
+				Branch:            item.sourceBranch,
+				OCPVersion:        item.ocpVersion,
+				IsPayloadRepo:     item.isPayloadRepo,
+				PayloadImages:     item.payloadImages,
+				ExpectedGoVersion: expectedGoVersion,
+				Error:             fmt.Sprintf("repo not found at %s", repoPath),
 			}
 		}
 	}
 
-	// Use effectiveOCPVersion (source branch version when pinned) so that the
-	// Go version comparison is against the right baseline.
-	effectiveBranch := "openshift-" + effectiveOCPVersion
+	effectiveBranch := "openshift-" + item.ocpVersion
 	result := CheckRepoGoVersion(repoPath, item.repo, effectiveBranch)
 	result.Branch = item.sourceBranch
-	result.OCPVersion = item.ocpVersion // restore original ocp-build-data context
-	if pinned {
-		result.SourceBranchOCPVersion = srcBranchOCPVersion
-		result.BranchPinned = true
-	}
+	result.OCPVersion = item.ocpVersion
 	result.IsPayloadRepo = item.isPayloadRepo
 	result.PayloadImages = item.payloadImages
 

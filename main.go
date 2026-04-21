@@ -23,9 +23,31 @@ func main() {
 	allRepos := flag.Bool("all", false, "Analyze all repos, not just multi-image candidates")
 	detectVendor := flag.Bool("detect-vendor", true, "Detect images built from vendor dependencies (default: true)")
 	goVersionCheck := flag.Bool("go-version-check", false, "Check Go versions in .ci-operator.yaml and go.mod for core-payload repos")
-	workers := flag.Int("workers", 0, "Number of parallel workers for --go-version-check (0 = number of CPUs)")
+	buildRootCheck := flag.Bool("build-root-check", false, "Extract build_root image tags for all payload component repos")
+	workers := flag.Int("workers", 0, "Number of parallel workers for --go-version-check / --build-root-check (0 = number of CPUs)")
 
 	flag.Parse()
+
+	// Build-root check mode: run independently and exit
+	if *buildRootCheck {
+		brCheckBranches := strings.Split(*branches, ",")
+		for i, b := range brCheckBranches {
+			brCheckBranches[i] = "openshift-" + strings.TrimSpace(b)
+		}
+		if *singleBranch != "" {
+			b := *singleBranch
+			if !strings.HasPrefix(b, "openshift-") {
+				b = "openshift-" + b
+			}
+			brCheckBranches = []string{b}
+		}
+		if err := os.MkdirAll(*workDir, 0755); err != nil {
+			fmt.Fprintf(os.Stderr, "Error creating work directory: %v\n", err)
+			os.Exit(1)
+		}
+		RunBuildRootCheck(*workDir, brCheckBranches, *skipClone, *output, *workers)
+		return
+	}
 
 	// Go version check mode: run independently and exit
 	if *goVersionCheck {

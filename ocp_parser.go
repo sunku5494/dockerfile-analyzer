@@ -138,6 +138,13 @@ func resolveBranchPattern(pattern, ocpBranch string) string {
 	return result
 }
 
+// ParseOCPBuildDataNoBranch parses images/*.yml without resolving the
+// branch.target pattern. Use this when the caller derives the source
+// branch independently (e.g. go-version-check mode).
+func ParseOCPBuildDataNoBranch(repoPath string) ([]ImageConfig, error) {
+	return ParseOCPBuildData(repoPath, "")
+}
+
 // GroupByRepo groups image configs by source repository
 func GroupByRepo(configs []ImageConfig) map[string]*RepoImages {
 	grouped := make(map[string]*RepoImages)

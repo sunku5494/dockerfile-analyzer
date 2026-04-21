@@ -124,13 +124,6 @@ type GoVersionResult struct {
 	Branch                string `json:"branch"`
 	// OCPVersion is the ocp-build-data context this repo was found in (e.g. "4.12")
 	OCPVersion            string `json:"ocp_version"`
-	// SourceBranchOCPVersion is the OCP version derived from the source branch name
-	// (e.g. "4.14" when Branch is "release-4.14"). May differ from OCPVersion when
-	// ocp-build-data pins a component to a newer release branch.
-	SourceBranchOCPVersion string `json:"source_branch_ocp_version,omitempty"`
-	// BranchPinned is true when the source branch version differs from the ocp-build-data
-	// context version, i.e. the component is intentionally pinned to a newer branch.
-	BranchPinned          bool     `json:"branch_pinned,omitempty"`
 	// IsPayloadRepo is true when at least one image from this repo has for_payload: true
 	// in ocp-build-data for the given OCP version.
 	IsPayloadRepo         bool     `json:"is_payload_repo"`
@@ -158,4 +151,25 @@ type GoVersionReport struct {
 	MissingCICount      int               `json:"missing_ci_count"`
 	MissingGoModCount   int               `json:"missing_go_mod_count"`
 	Results             []GoVersionResult `json:"results"`
+}
+
+// BuildRootResult holds the build-root tag extraction outcome for a single component+branch
+type BuildRootResult struct {
+	Repo       string `json:"repo"`
+	Component  string `json:"component"`
+	Branch     string `json:"branch"`
+	OCPVersion string `json:"ocp_version"`
+	Tag        string `json:"tag"`
+	TagSource  string `json:"tag_source"` // "ci-operator.yaml" or "release-repo"
+	Error      string `json:"error,omitempty"`
+}
+
+// BuildRootReport is the top-level output for the build-root-check mode
+type BuildRootReport struct {
+	TotalComponents int               `json:"total_components"`
+	FromCIOperator  int               `json:"from_ci_operator"`
+	FromReleaseRepo int               `json:"from_release_repo"`
+	Missing         int               `json:"missing"`
+	TagMap          map[string]string `json:"tag_map"`
+	Results         []BuildRootResult `json:"results"`
 }
