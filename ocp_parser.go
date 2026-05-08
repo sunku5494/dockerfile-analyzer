@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -71,6 +72,11 @@ func parseImageConfig(path, branch string) (*ImageConfig, error) {
 	branchPattern := content.Content.Source.Git.Branch.Target
 	actualBranch := resolveBranchPattern(branchPattern, branch)
 
+	var builderStream string
+	if len(content.From.Builder) > 0 {
+		builderStream = content.From.Builder[0].Stream
+	}
+
 	return &ImageConfig{
 		Name:          content.Name,
 		Dockerfile:    content.Content.Source.Dockerfile,
@@ -80,6 +86,8 @@ func parseImageConfig(path, branch string) (*ImageConfig, error) {
 		ForPayload:    content.ForPayload,
 		ForRelease:    content.ForRelease,
 		ConfigFile:    filepath.Base(path),
+		BuilderStream: builderStream,
+		PayloadName:   content.PayloadName,
 	}, nil
 }
 
@@ -211,4 +219,42 @@ func FilterPayloadImages(configs []ImageConfig) []ImageConfig {
 		}
 	}
 	return filtered
+}
+
+// StreamEntry holds the parsed fields we care about from a single stream
+// definition in streams.yml.
+type StreamEntry struct {
+	Image string `yaml:"image"`
+}
+
+// ParseStreamsYaml reads streams.yml from the ocp-build-data checkout and
+// returns a map of stream-name -> StreamEntry.
+func ParseStreamsYaml(ocpBuildDataPath string) (map[string]StreamEntry, error) {
+	path := filepath.Join(ocpBuildDataPath, "streams.yml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("reading streams.yml: %w", err)
+	}
+
+	var raw map[string]StreamEntry
+	if err := yaml.Unmarshal(data, &raw); err != nil {
+		return nil, fmt.Errorf("parsing streams.yml: %w", err)
+	}
+	return raw, nil
+}
+
+// Matches versions like "v1.22.12-..." or "golang-builder-v1.22.12-..."
+var builderImageVersionRegex = regexp.MustCompile(`v(\d+\.\d+)\.\d+`)
+
+// ExtractGoVersionFromBuilderImage extracts the Go major.minor version from a
+// builder image reference. Example inputs:
+//
+//	"quay.io/.../golang-builder-v1.22.12-202603181325.p2.g388ceb2.el9" -> "1.22"
+//	"golang-builder-v1.23.10-202603131509.p2.gd0321dd.el9"            -> "1.23"
+func ExtractGoVersionFromBuilderImage(imageRef string) string {
+	m := builderImageVersionRegex.FindStringSubmatch(imageRef)
+	if len(m) < 2 {
+		return ""
+	}
+	return m[1]
 }

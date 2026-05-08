@@ -10,14 +10,17 @@ type ImageConfig struct {
 	ForPayload     bool   `yaml:"for_payload" json:"for_payload"`
 	ForRelease     bool   `yaml:"for_release" json:"for_release"`
 	ConfigFile     string `json:"config_file"`
+	BuilderStream  string `json:"builder_stream,omitempty"`
+	PayloadName    string `json:"payload_name,omitempty"`
 }
 
 // OCPBuildDataContent is the structure of images/*.yml files
 type OCPBuildDataContent struct {
-	Name       string `yaml:"name"`
-	ForPayload bool   `yaml:"for_payload"`
-	ForRelease bool   `yaml:"for_release"`
-	Content    struct {
+	Name        string `yaml:"name"`
+	PayloadName string `yaml:"payload_name"`
+	ForPayload  bool   `yaml:"for_payload"`
+	ForRelease  bool   `yaml:"for_release"`
+	Content     struct {
 		Source struct {
 			Dockerfile string `yaml:"dockerfile"`
 			Git        struct {
@@ -29,6 +32,11 @@ type OCPBuildDataContent struct {
 			} `yaml:"git"`
 		} `yaml:"source"`
 	} `yaml:"content"`
+	From struct {
+		Builder []struct {
+			Stream string `yaml:"stream"`
+		} `yaml:"builder"`
+	} `yaml:"from"`
 }
 
 // RepoImages groups images by source repository
@@ -172,4 +180,34 @@ type BuildRootReport struct {
 	Missing         int               `json:"missing"`
 	TagMap          map[string]string `json:"tag_map"`
 	Results         []BuildRootResult `json:"results"`
+}
+
+// StreamsCheckResult holds the outcome for a single component+OCP version in --streams-check mode.
+// The comparison is between the Go version from streams.yml (ART builder) and the CI Go version.
+type StreamsCheckResult struct {
+	Repo             string `json:"repo"`
+	Component        string `json:"component"`
+	PayloadName      string `json:"payload_name,omitempty"`
+	Branch           string `json:"branch"`
+	OCPVersion       string `json:"ocp_version"`
+	BuilderStream    string `json:"builder_stream,omitempty"`
+	StreamsGoVersion string `json:"streams_go_version,omitempty"`
+	CIGoVersion      string `json:"ci_go_version,omitempty"`
+	GoModVersion     string `json:"go_mod_version,omitempty"`
+	GoModToolchain   string `json:"go_mod_toolchain,omitempty"`
+	MaxGoVersion     string `json:"max_go_version,omitempty"`
+	CIConfigMissing  bool   `json:"ci_config_missing,omitempty"`
+	GoModMissing     bool   `json:"go_mod_missing,omitempty"`
+	Mismatch         bool   `json:"mismatch"`
+	Error            string `json:"error,omitempty"`
+}
+
+// StreamsCheckReport is the top-level output for the --streams-check mode
+type StreamsCheckReport struct {
+	TotalComponents int                  `json:"total_components"`
+	MismatchCount   int                  `json:"mismatch_count"`
+	MatchCount      int                  `json:"match_count"`
+	MissingCICount  int                  `json:"missing_ci_count"`
+	ErrorCount      int                  `json:"error_count"`
+	Results         []StreamsCheckResult `json:"results"`
 }

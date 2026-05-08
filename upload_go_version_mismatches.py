@@ -162,7 +162,7 @@ def write_rows(service, ss_id, tab_title, rows):
     result = service.spreadsheets().values().update(
         spreadsheetId=ss_id,
         range=f"'{tab_title}'!A1",
-        valueInputOption='USER_ENTERED',
+        valueInputOption='RAW',
         body=body,
     ).execute()
     return result

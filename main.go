@@ -24,9 +24,31 @@ func main() {
 	detectVendor := flag.Bool("detect-vendor", true, "Detect images built from vendor dependencies (default: true)")
 	goVersionCheck := flag.Bool("go-version-check", false, "Check Go versions in .ci-operator.yaml and go.mod for core-payload repos")
 	buildRootCheck := flag.Bool("build-root-check", false, "Extract build_root image tags for all payload component repos")
-	workers := flag.Int("workers", 0, "Number of parallel workers for --go-version-check / --build-root-check (0 = number of CPUs)")
+	streamsCheck := flag.Bool("streams-check", false, "Compare Go version from streams.yml builder images against CI Go version for core-payload repos")
+	workers := flag.Int("workers", 0, "Number of parallel workers for --go-version-check / --build-root-check / --streams-check (0 = number of CPUs)")
 
 	flag.Parse()
+
+	// Streams check mode: run independently and exit
+	if *streamsCheck {
+		scBranches := strings.Split(*branches, ",")
+		for i, b := range scBranches {
+			scBranches[i] = "openshift-" + strings.TrimSpace(b)
+		}
+		if *singleBranch != "" {
+			b := *singleBranch
+			if !strings.HasPrefix(b, "openshift-") {
+				b = "openshift-" + b
+			}
+			scBranches = []string{b}
+		}
+		if err := os.MkdirAll(*workDir, 0755); err != nil {
+			fmt.Fprintf(os.Stderr, "Error creating work directory: %v\n", err)
+			os.Exit(1)
+		}
+		RunStreamsCheck(*workDir, scBranches, *skipClone, *output, *workers)
+		return
+	}
 
 	// Build-root check mode: run independently and exit
 	if *buildRootCheck {
