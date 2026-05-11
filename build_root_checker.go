@@ -18,6 +18,7 @@ import (
 // found in the openshift/release repo.
 type releaseRepoConfig struct {
 	BuildRoot struct {
+		FromRepository bool `yaml:"from_repository"`
 		ImageStreamTag struct {
 			Name      string `yaml:"name"`
 			Namespace string `yaml:"namespace"`
@@ -87,31 +88,38 @@ func CloneReleaseRepo(workDir string) (string, error) {
 }
 
 // ReadBuildRootFromReleaseRepo reads the ci-operator config for a given repo
-// and branch from the openshift/release clone and returns the
-// build_root.image_stream_tag.tag value.
-func ReadBuildRootFromReleaseRepo(releaseRepoPath, repoName, branchName string) (string, error) {
+// and branch from the openshift/release clone.
+//
+// It returns the image_stream_tag.tag value and a fromRepository flag.
+// When fromRepository is true the config delegates to the source repo's own
+// .ci-operator.yaml (from_repository: true) and tag will be empty.
+func ReadBuildRootFromReleaseRepo(releaseRepoPath, repoName, branchName string) (tag string, fromRepository bool, err error) {
 	configPath := filepath.Join(releaseRepoPath,
 		"ci-operator", "config", "openshift", repoName,
 		fmt.Sprintf("openshift-%s-%s.yaml", repoName, branchName))
 
-	data, err := os.ReadFile(configPath)
-	if os.IsNotExist(err) {
-		return "", fmt.Errorf("config not found at %s", configPath)
+	data, readErr := os.ReadFile(configPath)
+	if os.IsNotExist(readErr) {
+		return "", false, fmt.Errorf("config not found at %s", configPath)
 	}
-	if err != nil {
-		return "", fmt.Errorf("reading release config: %w", err)
+	if readErr != nil {
+		return "", false, fmt.Errorf("reading release config: %w", readErr)
 	}
 
 	var cfg releaseRepoConfig
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return "", fmt.Errorf("parsing release config: %w", err)
+	if parseErr := yaml.Unmarshal(data, &cfg); parseErr != nil {
+		return "", false, fmt.Errorf("parsing release config: %w", parseErr)
 	}
 
-	tag := cfg.BuildRoot.ImageStreamTag.Tag
-	if tag == "" {
-		return "", fmt.Errorf("build_root.image_stream_tag.tag is empty in %s", configPath)
+	if cfg.BuildRoot.FromRepository {
+		return "", true, nil
 	}
-	return tag, nil
+
+	tag = cfg.BuildRoot.ImageStreamTag.Tag
+	if tag == "" {
+		return "", false, fmt.Errorf("build_root.image_stream_tag.tag is empty in %s", configPath)
+	}
+	return tag, false, nil
 }
 
 // RunBuildRootCheck is the entry point for the --build-root-check mode.
@@ -360,7 +368,7 @@ func processBuildRootItem(item buildRootWorkItem, workDir, releaseRepoPath strin
 
 	// Fallback: openshift/release ci-operator config
 	if releaseRepoPath != "" {
-		tag, err := ReadBuildRootFromReleaseRepo(releaseRepoPath, item.repoName, item.sourceBranch)
+		tag, _, err := ReadBuildRootFromReleaseRepo(releaseRepoPath, item.repoName, item.sourceBranch)
 		if err == nil && tag != "" {
 			result.Tag = tag
 			result.TagSource = "release-repo"

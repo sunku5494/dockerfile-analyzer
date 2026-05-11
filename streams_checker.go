@@ -199,21 +199,25 @@ func RunStreamsCheck(workDir string, branches []string, skipClone bool, outputFi
 	for _, r := range allResults {
 		if r.Error != "" {
 			report.ErrorCount++
-		} else if r.CIConfigMissing {
+		} else if r.CIConfigMissing && r.CIGoVersion == "" {
 			report.MissingCICount++
 		} else if r.Mismatch {
 			report.MismatchCount++
 		} else {
 			report.MatchCount++
 		}
+		if r.CIVersionConflict {
+			report.CIVersionConflictCount++
+		}
 	}
 
 	fmt.Fprintf(os.Stderr, "\n=== Streams Check Summary ===\n")
-	fmt.Fprintf(os.Stderr, "Total components : %d\n", report.TotalComponents)
-	fmt.Fprintf(os.Stderr, "Match            : %d\n", report.MatchCount)
-	fmt.Fprintf(os.Stderr, "Mismatch         : %d\n", report.MismatchCount)
-	fmt.Fprintf(os.Stderr, "CI missing       : %d\n", report.MissingCICount)
-	fmt.Fprintf(os.Stderr, "Errors           : %d\n", report.ErrorCount)
+	fmt.Fprintf(os.Stderr, "Total components    : %d\n", report.TotalComponents)
+	fmt.Fprintf(os.Stderr, "Match               : %d\n", report.MatchCount)
+	fmt.Fprintf(os.Stderr, "Mismatch            : %d\n", report.MismatchCount)
+	fmt.Fprintf(os.Stderr, "CI missing          : %d\n", report.MissingCICount)
+	fmt.Fprintf(os.Stderr, "CI version conflict : %d\n", report.CIVersionConflictCount)
+	fmt.Fprintf(os.Stderr, "Errors              : %d\n", report.ErrorCount)
 
 	jsonOutput, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
@@ -265,7 +269,27 @@ func processStreamsItem(item streamsWorkItem, workDir, releaseRepoPath string, s
 		}
 	}
 
-	// Read CI Go version from .ci-operator.yaml (primary)
+	// Step 1: Read release repo ci-operator config.
+	// Path: ci-operator/config/openshift/<repoName>/openshift-<repoName>-<sourceBranch>.yaml
+	// from_repository: true means the component manages its own build root via .ci-operator.yaml;
+	// in that case we skip setting ReleaseRepoGoVersion and let Step 2 handle it.
+	if releaseRepoPath != "" {
+		tag, fromRepository, err := ReadBuildRootFromReleaseRepo(releaseRepoPath, item.repoName, item.sourceBranch)
+		if err == nil {
+			if fromRepository {
+				logf(mu, "  [worker] %s: release repo config has from_repository=true\n", item.component)
+			} else if tag != "" {
+				if goVer := ExtractGoVersionFromTag(tag); goVer != "" {
+					result.ReleaseRepoGoVersion = goVer
+					logf(mu, "  [worker] %s: release repo Go version: %s\n", item.component, goVer)
+				}
+			}
+		} else {
+			logf(mu, "  [worker] %s: release repo config not found: %v\n", item.component, err)
+		}
+	}
+
+	// Step 2: Always read .ci-operator.yaml from the source repo (independent of Step 1).
 	if repoPath != "" {
 		cfg, missing, err := ReadCIOperatorConfig(repoPath)
 		if err != nil {
@@ -274,30 +298,23 @@ func processStreamsItem(item streamsWorkItem, workDir, releaseRepoPath string, s
 		if missing {
 			result.CIConfigMissing = true
 		} else if cfg != nil && cfg.BuildRootImage.Tag != "" {
-			result.CIGoVersion = ExtractGoVersionFromTag(cfg.BuildRootImage.Tag)
+			result.CIOperatorGoVersion = ExtractGoVersionFromTag(cfg.BuildRootImage.Tag)
 		}
 	}
 
-	// Fallback: openshift/release ci-operator config
-	if result.CIGoVersion == "" && !result.CIConfigMissing && releaseRepoPath != "" {
-		tag, err := ReadBuildRootFromReleaseRepo(releaseRepoPath, item.repoName, item.sourceBranch)
-		if err == nil && tag != "" {
-			result.CIGoVersion = ExtractGoVersionFromTag(tag)
-		} else if err != nil {
-			logf(mu, "  [worker] %s: release-repo fallback failed: %v\n", item.component, err)
-		}
+	// Step 3: Derive effective CI Go version — release repo takes precedence.
+	if result.ReleaseRepoGoVersion != "" {
+		result.CIGoVersion = result.ReleaseRepoGoVersion
+	} else {
+		result.CIGoVersion = result.CIOperatorGoVersion
 	}
 
-	// If still no CI version and repo was cloned but .ci-operator.yaml was not missing,
-	// try the release repo fallback
-	if result.CIGoVersion == "" && result.CIConfigMissing && releaseRepoPath != "" {
-		tag, err := ReadBuildRootFromReleaseRepo(releaseRepoPath, item.repoName, item.sourceBranch)
-		if err == nil && tag != "" {
-			result.CIGoVersion = ExtractGoVersionFromTag(tag)
-			result.CIConfigMissing = false
-		} else if err != nil {
-			logf(mu, "  [worker] %s: release-repo fallback for missing CI config failed: %v\n", item.component, err)
-		}
+	// Step 4: Flag when both sources are present but disagree.
+	if result.ReleaseRepoGoVersion != "" && result.CIOperatorGoVersion != "" &&
+		compareGoVersion(result.ReleaseRepoGoVersion, result.CIOperatorGoVersion) != 0 {
+		result.CIVersionConflict = true
+		logf(mu, "  [worker] %s: CI version conflict: release-repo=%s .ci-operator.yaml=%s\n",
+			item.component, result.ReleaseRepoGoVersion, result.CIOperatorGoVersion)
 	}
 
 	// Read go.mod
